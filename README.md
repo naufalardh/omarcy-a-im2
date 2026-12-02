@@ -1,10 +1,56 @@
 # Omarchy A — iPad mini 2 (`omarcy-a-im2`)
 
-Focused fork of [OrchardLinux/omarchy-a](https://github.com/OrchardLinux/omarchy-a) for the **iPad mini 2 (J85 / J86 / J87, Apple A7)** with **PowerVR G6430 hardware GPU acceleration** and an **Apple Silicon Mac `checkra1n 0.12.4` / direct-PongoOS** boot workflow.
+Focused fork of [OrchardLinux/omarchy-a](https://github.com/OrchardLinux/omarchy-a) for the **iPad mini 2 (J85 / J86 / J87, Apple A7)** with **PowerVR G6430 hardware GPU acceleration** and an **Apple Silicon Mac `checkra1n 0.12.4` / direct-PongoOS ("bright black screen")** install & boot workflow.
 
 - **Verified hardware:** iPad mini 2 Cellular (`iPad4,5` / `J86AP`, 64 GB, iOS 12.5.8) — `[drm] Initialized powervr 1.0.0 for 201000000.gpu on minor 1` (`/dev/dri/renderD128`)
-- **Full findings, GPU discovery & boot guide:** [`im2/FINDINGS.md`](im2/FINDINGS.md)
+- **Full findings, GPU discovery & patch details:** [`im2/FINDINGS.md`](im2/FINDINGS.md)
 - **Latest release:** [`im2-20261202-3a7051a`](https://github.com/naufalardh/omarcy-a-im2/releases/tag/im2-20261202-3a7051a) (includes `pongo-0124.bin` and `orchard-im2-macos-arm64`)
+
+### Quick Install & Boot from Bright Black Screen (PongoOS) on Apple Silicon Mac
+
+Stock `orchard` uses `checkra1n 0.1337.3`, which kicks A7 iPads back to Recovery Mode on Apple Silicon Macs, and refuses to start when the iPad is already in PongoOS. This fork ships [`pongo-0124.bin`](https://github.com/naufalardh/omarcy-a-im2/releases/download/im2-20261202-3a7051a/pongo-0124.bin) + [`orchard-im2-macos-arm64`](https://github.com/naufalardh/omarcy-a-im2/releases/download/im2-20261202-3a7051a/orchard-im2-macos-arm64) so you can boot straight into the bright black PongoOS screen with **checkra1n 0.12.4** and install/launch directly from it.
+
+**Prerequisites:** Back up your iPad, shrink iOS with [Resize APFS](https://github.com/OrchardLinux/resize-apfs) (see [`im2/FINDINGS.md`](im2/FINDINGS.md#3-resize-apfs-notes-on-jailbroken-ios-1258) for the `orig-fs` and macOS TLS notes), and have `checkra1n 0.12.4` in `/Applications/checkra1n.app`.
+
+**One-command helper (Apple Silicon Mac):**
+```sh
+# Install Omarchy A (launches checkra1n 0.12.4 if not already on bright black screen, waits for USB-C swap, then installs)
+curl -fsSL https://raw.githubusercontent.com/naufalardh/omarcy-a-im2/main/im2/install-from-pongo.sh | sh
+
+# Future cold boots (same flow, launches installed Omarchy A)
+curl -fsSL https://raw.githubusercontent.com/naufalardh/omarcy-a-im2/main/im2/install-from-pongo.sh | sh -s -- launch
+```
+
+**Or run manually step-by-step:**
+1. Download `pongo-0124.bin` and `orchard-im2` once:
+   ```sh
+   mkdir -p ~/omarchy-im2 ~/.local/bin
+   curl -fsSL -o ~/omarchy-im2/pongo-0124.bin \
+     https://github.com/naufalardh/omarcy-a-im2/releases/download/im2-20261202-3a7051a/pongo-0124.bin
+   curl -fsSL -o ~/.local/bin/orchard-im2 \
+     https://github.com/naufalardh/omarcy-a-im2/releases/download/im2-20261202-3a7051a/orchard-im2-macos-arm64
+   chmod +x ~/.local/bin/orchard-im2
+   ```
+2. On a **USB hub + USB-A-to-Lightning** cable, boot to the **bright black screen** (quiet PongoOS):
+   ```sh
+   /Applications/checkra1n.app/Contents/MacOS/checkra1n -p -k ~/omarchy-im2/pongo-0124.bin
+   ```
+3. Once the iPad hits the **bright black screen** after the Apple logo, swap to a **direct USB-C-to-Lightning** cable and run:
+   ```sh
+   # First-time install:
+   ~/.local/bin/orchard-im2 install --no-split --yes --ssh \
+     https://github.com/naufalardh/omarcy-a-im2/releases/download/im2-20261202-3a7051a/index.toml
+
+   # Future cold boots:
+   ~/.local/bin/orchard-im2 launch
+   ```
+4. **Enable PowerVR GPU acceleration on `im2-20261202-3a7051a`** (already baked into future builds via `60-omarchy-a-powervr.conf`):
+   Run once in the iPad's Terminal app:
+   ```sh
+   echo "options powervr exp_hw_support=1" | sudo tee /etc/modprobe.d/powervr.conf
+   sudo modprobe -r powervr && sudo modprobe powervr exp_hw_support=1
+   sudo systemctl restart greetd
+   ```
 
 ---
 

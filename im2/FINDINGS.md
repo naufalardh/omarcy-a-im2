@@ -61,7 +61,21 @@ Because `powervr` loads from rootfs (around ~79s into boot), `/etc/modprobe.d/po
 1. **`pongo-0124.bin`** ([`.github/workflows/build-pongo-0124.yml`](../.github/workflows/build-pongo-0124.yml), [`im2/patches/pongo-0124-entry.patch`](patches/pongo-0124-entry.patch)):
    - Builds Orchard's quiet PongoOS (`palera1n/PongoOS` `e98323f8` + Orchard's `boot/quiet/pongo.patch`) with the `checkra1n 0.12.4` pre-2.6.0 entry-register adapter (`x8`/`x9` → `x30` in `src/boot/entry.S`).
 2. **`orchard-im2-macos-arm64`** ([`.github/workflows/build-orchard-pongo.yml`](../.github/workflows/build-orchard-pongo.yml)):
-   - Patches `OrchardLinux/tools` (`crates/runtime/src/lib.rs` and `crates/runtime/src/chain.rs`) so `orchard` accepts a device already in `Mode::Pongo` and skips `checkra1n` for both `install` and `launch`.
+   - Patches `OrchardLinux/tools` so `orchard` accepts a device already in `Mode::Pongo` and skips `checkra1n` for both `install` and `launch`:
+     ```diff
+     --- a/crates/runtime/src/lib.rs
+     +++ b/crates/runtime/src/lib.rs
+     -        orchard_usb::Mode::Dfu => UsbMode::Dfu,
+     +        orchard_usb::Mode::Dfu | orchard_usb::Mode::Pongo => UsbMode::Dfu,
+
+     --- a/crates/runtime/src/chain.rs
+     +++ b/crates/runtime/src/chain.rs
+      fn into_pongo(executor: &Executor, session: &mut Session<Host>, pongo_image: &std::path::Path, with: Tool) -> Result<()> {
+     +    if now_in(session, Mode::Pongo)? {
+     +        return Ok(());
+     +    }
+     ```
+3. **One-command helper script:** [`im2/install-from-pongo.sh`](install-from-pongo.sh) automates downloading both binaries, launching `checkra1n 0.12.4`, waiting for the USB-C swap to enumerate `pongo`, and running `install` or `launch`.
 
 ### Working Install & Cold-Boot Flow (Apple Silicon Mac)
 
