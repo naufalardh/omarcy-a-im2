@@ -346,6 +346,18 @@ jobs:
             --pongo "$tools/quiet/pongo.bin" \
             --tools "$tools/boot"
 
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("out/inputs.json")
+          doc = json.loads(p.read_text())
+          orch = doc.get("orchard") or {}
+          if not orch.get("commit"):
+              orch["commit"] = pathlib.Path(".orchard/.source-commit").read_text().strip()
+              orch.setdefault("modified", False)
+              doc["orchard"] = orch
+              p.write_text(json.dumps(doc, indent=2) + "\n")
+          PY
+
           tool() { python -c 'import json, sys; print(json.load(open("out/inputs.json"))["shared"]["tools"][sys.argv[1]])' "$1"; }
 
           python -m release.build \
