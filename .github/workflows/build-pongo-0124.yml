@@ -1,0 +1,49 @@
+name: Build checkra1n 0.12.4 PongoOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to attach pongo-0124.bin to
+        required: true
+        default: im2-20261202-3a7051a
+
+permissions:
+  contents: write
+
+jobs:
+  pongo-0124:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone palera1n/PongoOS and apply Orchard + 0.12.4 patches
+        run: |
+          set -euo pipefail
+          mkdir -p out/pongo
+          git -C out/pongo init -q
+          git -C out/pongo remote add origin https://github.com/palera1n/PongoOS.git
+          git -C out/pongo fetch --depth 1 origin e98323f8a09abd80fc4cbcd74dee023b91a1ec22
+          git -C out/pongo checkout -q --detach FETCH_HEAD
+          curl -fsSL -o out/orchard-pongo.patch \
+            https://raw.githubusercontent.com/OrchardLinux/orchard/main/boot/quiet/pongo.patch
+          git -C out/pongo apply --check out/orchard-pongo.patch
+          git -C out/pongo apply out/orchard-pongo.patch
+          git -C out/pongo apply --check "$PWD/im2/patches/pongo-0124-entry.patch"
+          git -C out/pongo apply "$PWD/im2/patches/pongo-0124-entry.patch"
+          git -C out/pongo submodule update --init --recursive --depth 1
+
+      - name: Build pongo-0124.bin
+        run: |
+          set -euo pipefail
+          make -C out/pongo -j4 PONGO_CFLAGS=-DQUIET_BOOT build/Pongo.bin
+          cp out/pongo/build/Pongo.bin out/pongo-0124.bin
+          ls -lh out/pongo-0124.bin
+          shasum -a 256 out/pongo-0124.bin
+
+      - name: Upload pongo-0124.bin to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" out/pongo-0124.bin --clobber

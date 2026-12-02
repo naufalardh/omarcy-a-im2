@@ -1,0 +1,23 @@
+--- a/src/boot/entry.S
++++ b/src/boot/entry.S
+@@ -31,10 +31,19 @@ start:
+     // instruction and maintains the following ABI on the way in and out:
+     // x30 = next-stage binary (iBoot/KPP/XNU)
+     //  x0 = argument to next stage
++    mov x9, x8
+     adr x4, start
+     mov x5, 0x180000000
+     cmp x4, x5
+     b.eq L_relocated
++    // checkra1n 0.12.4 enters with the pre-2.6.0 convention: the next stage is
++    // in x8 or x9, and which one depends on the entry offset and on x30 bit 2.
++    mov x6, #0x800000000
++    movk x6, #0x1800, lsl#16
++    cmp x4, x6
++    b.eq 1f
++    tbnz x30, 2, 1f
++    mov x9, x8
++1:  mov x30, x9
+     // Since we wanna be at the very start of SRAM, we don't need to check the direction of copying
+     .loh AdrpAdd Lloh0, Lloh1
+ Lloh0:
