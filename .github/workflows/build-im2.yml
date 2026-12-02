@@ -8,6 +8,9 @@ on:
       tag:
         description: Optional release tag (default im2-YYYYMMDD-<shortsha>)
         required: false
+      reuse_run_id:
+        description: Optional prior run ID to reuse compiled kernel, Mesa, userspace, and artwork artifacts
+        required: false
 
 permissions:
   contents: read
@@ -54,6 +57,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   artwork-check:
+    if: inputs.reuse_run_id == ''
     needs: resolve
     runs-on: ubuntu-24.04
     outputs:
@@ -70,6 +74,7 @@ jobs:
           lookup-only: true
 
   artwork:
+    if: inputs.reuse_run_id == ''
     needs: [resolve, artwork-check]
     runs-on: ${{ needs.artwork-check.outputs.runner }}
     timeout-minutes: 30
@@ -103,6 +108,7 @@ jobs:
           retention-days: 2
 
   kernel-im2:
+    if: inputs.reuse_run_id == ''
     needs: resolve
     runs-on: ubuntu-24.04-arm
     container: debian:bookworm
@@ -165,6 +171,7 @@ jobs:
           retention-days: 2
 
   mesa-im2:
+    if: inputs.reuse_run_id == ''
     needs: resolve
     runs-on: ubuntu-24.04-arm
     container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
@@ -230,6 +237,7 @@ jobs:
           retention-days: 2
 
   userspace-im2:
+    if: inputs.reuse_run_id == ''
     needs: [resolve, mesa-im2]
     runs-on: ubuntu-24.04-arm
     container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
@@ -281,11 +289,13 @@ jobs:
           retention-days: 2
 
   release-im2:
+    if: ${{ always() && !cancelled() && needs.resolve.result == 'success' && (inputs.reuse_run_id != '' || (needs.artwork.result == 'success' && needs.kernel-im2.result == 'success' && needs.mesa-im2.result == 'success' && needs.userspace-im2.result == 'success')) }}
     needs: [resolve, artwork, kernel-im2, mesa-im2, userspace-im2]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
       contents: write
+      actions: read
     env:
       ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
       HARDWARE_TAG: ${{ needs.resolve.outputs.orchard_tag }}
@@ -303,10 +313,19 @@ jobs:
         with:
           python-version: '3.14'
       - uses: actions/download-artifact@v4
+        if: inputs.reuse_run_id == ''
         with:
           pattern: im2-*
           path: out/downloads
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.reuse_run_id != ''
+        with:
+          pattern: im2-*
+          path: out/downloads
+          merge-multiple: true
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
       - run: command -v zstd || { sudo apt-get update && sudo apt-get install -y zstd; }
       - run: bash ci/dependencies
       - name: Assemble, audit, and stage iPad mini 2 (apple-4k) release
@@ -321,6 +340,7 @@ jobs:
           tools=out/platforms/apple-4k/components
           PYTHONPATH="$ORCHARD_CHECKOUT/src" python -m orchard.inputs \
             --output out/inputs.json \
+            --platform apple-4k \
             --kernel-dir "apple-4k=out/im2-kernel/kernel" \
             --m1n1 "$tools/quiet/m1n1.bin" \
             --pongo "$tools/quiet/pongo.bin" \
