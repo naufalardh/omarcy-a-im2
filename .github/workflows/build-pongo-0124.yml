@@ -28,8 +28,8 @@ jobs:
           git -C out/pongo checkout -q --detach FETCH_HEAD
           curl -fsSL -o out/orchard-pongo.patch \
             https://raw.githubusercontent.com/OrchardLinux/orchard/main/boot/quiet/pongo.patch
-          git -C out/pongo apply --check out/orchard-pongo.patch
-          git -C out/pongo apply out/orchard-pongo.patch
+          git -C out/pongo apply --check "$PWD/out/orchard-pongo.patch"
+          git -C out/pongo apply "$PWD/out/orchard-pongo.patch"
           git -C out/pongo apply --check "$PWD/im2/patches/pongo-0124-entry.patch"
           git -C out/pongo apply "$PWD/im2/patches/pongo-0124-entry.patch"
           git -C out/pongo submodule update --init --recursive --depth 1
