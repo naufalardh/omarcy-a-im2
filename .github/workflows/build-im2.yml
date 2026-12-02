@@ -351,11 +351,10 @@ jobs:
           p = pathlib.Path("out/inputs.json")
           doc = json.loads(p.read_text())
           orch = doc.get("orchard") or {}
-          if not orch.get("commit"):
-              orch["commit"] = pathlib.Path(".orchard/.source-commit").read_text().strip()
-              orch.setdefault("modified", False)
-              doc["orchard"] = orch
-              p.write_text(json.dumps(doc, indent=2) + "\n")
+          commit = orch.get("commit") or pathlib.Path(".orchard/.source-commit").read_text().strip()
+          modified = bool(orch.get("modified")) if orch.get("modified") is not None else False
+          doc["orchard"] = {"commit": commit, "modified": modified}
+          p.write_text(json.dumps(doc, indent=2) + "\n")
           PY
 
           tool() { python -c 'import json, sys; print(json.load(open("out/inputs.json"))["shared"]["tools"][sys.argv[1]])' "$1"; }
