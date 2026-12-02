@@ -1,8 +1,6 @@
 name: Build Omarchy A (iPad mini 2 GPU)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       tag:

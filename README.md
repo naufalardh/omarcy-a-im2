@@ -1,4 +1,14 @@
-# Omarchy A
+# Omarchy A — iPad mini 2 (`omarcy-a-im2`)
+
+Focused fork of [OrchardLinux/omarchy-a](https://github.com/OrchardLinux/omarchy-a) for the **iPad mini 2 (J85 / J86 / J87, Apple A7)** with **PowerVR G6430 hardware GPU acceleration** and an **Apple Silicon Mac `checkra1n 0.12.4` / direct-PongoOS** boot workflow.
+
+- **Verified hardware:** iPad mini 2 Cellular (`iPad4,5` / `J86AP`, 64 GB, iOS 12.5.8) — `[drm] Initialized powervr 1.0.0 for 201000000.gpu on minor 1` (`/dev/dri/renderD128`)
+- **Full findings, GPU discovery & boot guide:** [`im2/FINDINGS.md`](im2/FINDINGS.md)
+- **Latest release:** [`im2-20261202-3a7051a`](https://github.com/naufalardh/omarcy-a-im2/releases/tag/im2-20261202-3a7051a) (includes `pongo-0124.bin` and `orchard-im2-macos-arm64`)
+
+---
+
+## Upstream Omarchy A
 
 The full [Omarchy](https://omarchy.org/) desktop for Apple A-series iPads, iPhones and iPods. Built on Arch Linux ARM, with Omarchy's look and feel reworked for touch.
 
