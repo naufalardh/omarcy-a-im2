@@ -28,8 +28,10 @@ Setting `options powervr exp_hw_support=1` in `/etc/modprobe.d/powervr.conf` (ba
 ```sh
 echo "options powervr exp_hw_support=1" | sudo tee /etc/modprobe.d/powervr.conf
 sudo modprobe -r powervr && sudo modprobe powervr exp_hw_support=1
-sudo systemctl restart greetd
+pkill -x labwc || true
+sudo sh -c 'rm -f /run/greetd.run && systemctl restart greetd'
 ```
+*(Note: `sudo systemctl restart greetd` alone leaves `/run/greetd.run` and the original `labwc` on `tty1` alive; killing `labwc` and removing `/run/greetd.run` forces `greetd` to re-run `arch-ipad-login-session` and `gpu-probe`.)*
 
 Verified result on J86:
 

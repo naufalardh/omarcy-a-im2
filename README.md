@@ -49,7 +49,8 @@ curl -fsSL https://raw.githubusercontent.com/naufalardh/omarcy-a-im2/main/im2/in
    ```sh
    echo "options powervr exp_hw_support=1" | sudo tee /etc/modprobe.d/powervr.conf
    sudo modprobe -r powervr && sudo modprobe powervr exp_hw_support=1
-   sudo systemctl restart greetd
+   pkill -x labwc || true
+   sudo sh -c 'rm -f /run/greetd.run && systemctl restart greetd'
    ```
 
 ---
