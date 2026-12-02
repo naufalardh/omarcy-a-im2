@@ -1,6 +1,6 @@
---- a/src/boot/entry.S
-+++ b/src/boot/entry.S
-@@ -31,10 +31,19 @@ start:
+--- a/src/boot/entry.S	2026-12-02 17:22:13.199290250 +0000
++++ b/src/boot/entry.S	2026-12-02 17:22:13.214290206 +0000
+@@ -32,10 +32,20 @@
      // instruction and maintains the following ABI on the way in and out:
      // x30 = next-stage binary (iBoot/KPP/XNU)
      //  x0 = argument to next stage
