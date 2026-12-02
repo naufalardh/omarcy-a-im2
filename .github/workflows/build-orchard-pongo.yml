@@ -1,0 +1,58 @@
+name: Build orchard-im2 (direct Pongo start)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to attach orchard-im2-macos-arm64 to
+        required: true
+        default: im2-20261202-3a7051a
+
+permissions:
+  contents: write
+
+jobs:
+  orchard-im2:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone OrchardLinux/tools and patch for direct Pongo start
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/OrchardLinux/tools.git out/tools
+          python3 - <<'PY'
+          from pathlib import Path
+
+          lib_rs = Path("out/tools/crates/runtime/src/lib.rs")
+          s = lib_rs.read_text()
+          old_lib = "        orchard_usb::Mode::Dfu => UsbMode::Dfu,"
+          new_lib = "        orchard_usb::Mode::Dfu | orchard_usb::Mode::Pongo => UsbMode::Dfu,"
+          assert old_lib in s, "Mode::Dfu line not found in runtime/src/lib.rs"
+          lib_rs.write_text(s.replace(old_lib, new_lib, 1))
+
+          chain_rs = Path("out/tools/crates/runtime/src/chain.rs")
+          c = chain_rs.read_text()
+          old_chain = "fn into_pongo(executor: &Executor, session: &mut Session<Host>, pongo_image: &std::path::Path, with: Tool) -> Result<()> {\n"
+          new_chain = old_chain + "    if now_in(session, Mode::Pongo)? {\n        return Ok(());\n    }\n"
+          assert old_chain in c, "into_pongo signature not found in runtime/src/chain.rs"
+          chain_rs.write_text(c.replace(old_chain, new_chain, 1))
+          PY
+          git -C out/tools diff
+
+      - name: Build orchard-cli (macos arm64)
+        run: |
+          set -euo pipefail
+          cd out/tools
+          cargo build --release -p orchard-cli --bin orchard
+          cp target/release/orchard ../orchard-im2-macos-arm64
+          chmod +x ../orchard-im2-macos-arm64
+          file ../orchard-im2-macos-arm64
+          ../orchard-im2-macos-arm64 --version
+
+      - name: Upload orchard-im2-macos-arm64 to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" out/orchard-im2-macos-arm64 --clobber
