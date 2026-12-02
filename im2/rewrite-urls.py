@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rewrite OrchardLinux/omarchy-a release URLs to this fork's repository and update index.toml hashes."""
 import hashlib
-import os
 import pathlib
+import re
 import sys
 import tomllib
 
@@ -30,7 +30,7 @@ def main():
     old_sha = idx["release"]["sha256"]
     idx_text = index_toml.read_text()
     idx_text = idx_text.replace(old_base, new_base)
-    idx_text = idx_text.replace(f"bytes = {old_bytes}", f"bytes = {new_bytes}")
+    idx_text = re.sub(rf'("?bytes"?\s*=\s*){old_bytes}\b', rf"\g<1>{new_bytes}", idx_text)
     idx_text = idx_text.replace(old_sha, new_sha)
     index_toml.write_text(idx_text)
 
