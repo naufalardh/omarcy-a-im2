@@ -1,0 +1,384 @@
+name: Build Omarchy A (iPad mini 2 GPU)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag (default im2-YYYYMMDD-<shortsha>)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-im2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      orchard_tag: ${{ steps.orchard.outputs.tag }}
+      pkg_version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.tag.outputs.tag }}
+      release_version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: version
+        run: |
+          version=$(python3 -m release.package --print-version)
+          echo "omarchy-a $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: orchard
+        run: |
+          tag=$(curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 \
+            https://github.com/OrchardLinux/orchard/releases/download/nightly/latest.json |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+          echo "orchard $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          short=$(git rev-parse --short=7 HEAD)
+          date=$(date -u +%Y%m%d)
+          tag=${INPUT_TAG:-im2-$date-$short}
+          version=${tag#v}
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  artwork-check:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    outputs:
+      runner: ${{ steps.kept.outputs.cache-hit == 'true' && 'ubuntu-24.04' || 'macos-15-intel' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          path: out/boot-inputs.tar.gz
+          key: boot-artwork-v1-${{ hashFiles('boot/**') }}
+          lookup-only: true
+
+  artwork:
+    needs: [resolve, artwork-check]
+    runs-on: ${{ needs.artwork-check.outputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: out/boot-inputs.tar.gz
+          key: boot-artwork-v1-${{ hashFiles('boot/**') }}
+      - uses: actions/setup-python@v5
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.14'
+      - run: brew install imagemagick librsvg
+        if: steps.kept.outputs.cache-hit != 'true'
+      - name: Generate boot artwork
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          python boot/generate-logo.py --size 480 --output out/boot/omarchy-logo.h
+          python boot/build-artwork --logo-header out/boot/omarchy-logo.h --output out/boot/artwork
+          tar -C out -czf out/boot-inputs.tar.gz boot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: im2-boot-inputs
+          path: out/boot-inputs.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  kernel-im2:
+    needs: resolve
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCHARD_BUILD_NATIVE: '1'
+      ORCHARD_BUILD_ENV_ID: debian-bookworm-arm64-llvm19
+      LINUX_COMMIT: 9eebaa9993c0cab757199458ec6b9ea6984535f2
+    steps:
+      - run: apt-get update && apt-get install -y git ca-certificates python3 pigz curl patch
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Clone OrchardLinux/orchard and install kernel toolchain
+        run: |
+          git clone --depth 1 https://github.com/OrchardLinux/orchard.git .orchard
+          bash .orchard/kernel/install-toolchain
+      - uses: actions/cache@v4
+        with:
+          path: out/cache/ccache/kernel
+          key: im2-kernel-ccache-v1-${{ env.LINUX_COMMIT }}-${{ hashFiles('im2/patches/**') }}
+          restore-keys: im2-kernel-ccache-v1-
+      - name: Fetch OrchardLinux/linux and apply iPad mini 2 GPU patches
+        run: |
+          mkdir -p linux-im2
+          git -C linux-im2 init
+          git -C linux-im2 config user.name "omarcy-a-im2"
+          git -C linux-im2 config user.email "devin@cognition.ai"
+          git -C linux-im2 remote add origin https://github.com/OrchardLinux/linux.git
+          git -C linux-im2 fetch --depth 1 origin "$LINUX_COMMIT"
+          git -C linux-im2 checkout FETCH_HEAD
+          for p in im2/patches/*.patch; do
+            echo "Applying $p"
+            patch -d linux-im2 -p1 < "$p"
+          done
+          git -C linux-im2 add -A
+          git -C linux-im2 commit -m "im2: enable iPad mini 2 (J85/J86/J87) GPU with measured OPP table"
+      - name: Build apple-4k kernel, modules, and DTBs
+        run: |
+          export ORCHARD_CACHE_DIR="$PWD/out/cache" CCACHE_DIR="$PWD/out/cache/ccache/kernel"
+          mkdir -p "$CCACHE_DIR" out/components
+          ccache --zero-stats >/dev/null
+          started=$(date +%s)
+          bash .orchard/kernel/build apple-4k \
+            --kernel-tree "$PWD/linux-im2" \
+            --work-dir "$PWD/out/kernel-work" \
+            --output "$PWD/out/components/kernel"
+          ccache --evict-older-than "$(( $(date +%s) - started + 60 ))s" >/dev/null
+          ccache --show-stats
+          tar -C out/components -cf out/im2-kernel-apple-4k.tar kernel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: im2-kernel-apple-4k
+          path: out/im2-kernel-apple-4k.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  mesa-im2:
+    needs: resolve
+    runs-on: ubuntu-24.04-arm
+    container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: im2-mesa-ccache-v1-${{ hashFiles('im2/mesa/**') }}
+          restore-keys: im2-mesa-ccache-v1-
+      - name: Build Mesa a7/desktop package (aarch64)
+        run: |
+          bash desktop/install-toolchain
+          pacman-download -S --noconfirm --needed base-devel git ccache
+          pacman -S --noconfirm --needed base-devel git ccache
+          sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+          locale-gen >/dev/null
+
+          mkdir -p /build/mesa "$PWD/out/mesa" "$PWD/.ccache"
+          cp im2/mesa/PKGBUILD im2/mesa/gpu-probe.c /build/mesa/
+          useradd --create-home builder
+          chown -R builder: /build/mesa "$PWD/out/mesa" "$PWD/.ccache"
+
+          sed -i "s/^#\?MAKEFLAGS=.*/MAKEFLAGS=\"-j$(nproc)\"/; s/^PKGEXT=.*/PKGEXT='.pkg.tar.zst'/" /etc/makepkg.conf
+          sed -i '/^BUILDENV=/s/!ccache/ccache/' /etc/makepkg.conf
+          sed -i '/^OPTIONS=/{s/!debug/debug/; s/\bdebug\b/!debug/}' /etc/makepkg.conf
+
+          as_builder=(runuser -u builder -- env HOME=/home/builder PKGDEST="$PWD/out/mesa"
+            PACKAGER="omarcy-a-im2 <https://github.com/$GITHUB_REPOSITORY>"
+            CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR=/build CCACHE_NOHASHDIR=1 CCACHE_MAXSIZE=2G)
+
+          cd /build/mesa
+          mapfile -t needs < <("${as_builder[@]}" makepkg --printsrcinfo |
+            sed -n "s/^\t\(make\|check\)\?depends\(_aarch64\)\? = //p" | sort -u)
+          if (( ${#needs[@]} )); then
+            pacman-download -S --noconfirm --needed --asdeps "${needs[@]}"
+            pacman -S --noconfirm --needed --asdeps "${needs[@]}"
+          fi
+
+          "${as_builder[@]}" ccache --zero-stats >/dev/null
+          started=$(date +%s)
+          "${as_builder[@]}" makepkg --noconfirm
+          "${as_builder[@]}" ccache --evict-older-than "$(( $(date +%s) - started + 60 ))s" >/dev/null
+          "${as_builder[@]}" ccache --show-stats
+
+          cd "$GITHUB_WORKSPACE"
+          file=$(ls out/mesa/mesa-*.pkg.tar.zst)
+          name=$(basename "$file")
+          [[ $name == "${name//:/.}" ]] || mv "$file" "out/mesa/${name//:/.}"
+          ls -lh out/mesa/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: im2-mesa
+          path: out/mesa/*.pkg.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  userspace-im2:
+    needs: [resolve, mesa-im2]
+    runs-on: ubuntu-24.04-arm
+    container: docker.io/arch4edu/archlinuxarm@sha256:1db43d1af9917db5fd34af3dab64e2b229a21240e81bb765e3d2d3c34739d587
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      ORCHARD_BUILD_NATIVE: '1'
+      ORCHARD_BUILD_ENV_ID: archlinuxarm-1db43d1-desktop-and-system
+      HARDWARE_TAG: ${{ needs.resolve.outputs.orchard_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: im2-mesa
+          path: out/local-packages
+      - name: Install toolchains
+        run: |
+          bash desktop/install-toolchain
+          bash system/install-toolchain
+          bash ci/dependencies --tools-only
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build omarchy-a package
+        env:
+          ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
+          OMARCHY_A_VERSION: ${{ needs.resolve.outputs.pkg_version }}
+        run: python -m release.package --output out/package --architecture aarch64
+      - name: Build signed Arch rootfs with custom A7 GPU Mesa
+        env:
+          ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
+          VERSION: ${{ needs.resolve.outputs.release_version }}
+        run: |
+          bash system/build-rootfs \
+            --package out/package \
+            --local-packages out/local-packages \
+            --release "$VERSION" \
+            --output out/base
+          tar -C out -cf out/omarchy-userspace.tar base
+      - uses: actions/upload-artifact@v4
+        with:
+          name: im2-userspace
+          path: out/omarchy-userspace.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  release-im2:
+    needs: [resolve, artwork, kernel-im2, mesa-im2, userspace-im2]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      ORCHARD_CHECKOUT: ${{ github.workspace }}/.orchard
+      HARDWARE_TAG: ${{ needs.resolve.outputs.orchard_tag }}
+      ORCHARD_BUILD_NATIVE: '1'
+      ORCHARD_BUILD_ENV_ID: ubuntu-24.04-arm-root-image
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve.outputs.release_tag }}
+      VERSION: ${{ needs.resolve.outputs.release_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: im2-*
+          path: out/downloads
+          merge-multiple: true
+      - run: command -v zstd || { sudo apt-get update && sudo apt-get install -y zstd; }
+      - run: bash ci/dependencies
+      - name: Assemble, audit, and stage iPad mini 2 (apple-4k) release
+        run: |
+          . .venv/bin/activate
+          export GIT_CEILING_DIRECTORIES="$GITHUB_WORKSPACE"
+          tar -xf out/downloads/omarchy-userspace.tar -C out
+          tar -xzf out/downloads/boot-inputs.tar.gz -C out
+          mkdir -p out/im2-kernel
+          tar -xf out/downloads/im2-kernel-apple-4k.tar -C out/im2-kernel
+
+          tools=out/platforms/apple-4k/components
+          PYTHONPATH="$ORCHARD_CHECKOUT/src" python -m orchard.inputs \
+            --output out/inputs.json \
+            --kernel-dir "apple-4k=out/im2-kernel/kernel" \
+            --m1n1 "$tools/quiet/m1n1.bin" \
+            --pongo "$tools/quiet/pongo.bin" \
+            --tools "$tools/boot"
+
+          tool() { python -c 'import json, sys; print(json.load(open("out/inputs.json"))["shared"]["tools"][sys.argv[1]])' "$1"; }
+
+          python -m release.build \
+            --release "$VERSION" \
+            --inputs out/inputs.json \
+            --base out/base/rootfs.tar.gz \
+            --base-receipt out/base/rootfs.tar.gz.json \
+            --splash out/boot/artwork/splash \
+            --logo out/boot/artwork/logo.bin \
+            --busybox "$(tool busybox)" \
+            --dropbear "$(tool dropbear)" \
+            --dropbearkey "$(tool dropbearkey)" \
+            --output out/release
+
+          python -m release.audit out/release/release.toml
+          python -m orchard.manifests --verify-local out/release/index.toml
+          python -m release.publish --tag "$TAG" --release-dir out/release --output out/publication
+          python3 im2/rewrite-urls.py out/publication "$GITHUB_REPOSITORY" "$TAG"
+
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          installer="https://github.com/OrchardLinux/omarchy-a/releases/download/installer"
+          tools_url="https://github.com/OrchardLinux/tools/releases/latest/download"
+          mkdir -p out/stamp
+          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/stamp.py "$tools_url/stamp.py"
+          timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o out/stamp/install-template.sh "$tools_url/install-template.sh"
+          launcher=$(timeout 60 curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 "$installer/install.sh" | sed -n 's/^LAUNCHER_VERSION=//p')
+          [[ -n "$launcher" ]] || { echo "Could not read LAUNCHER_VERSION from upstream installer" >&2; exit 1; }
+          python3 -I out/stamp/stamp.py --script-only --out out/publication --name 'Omarchy A (iPad mini 2)' \
+            --release "$installer" --launcher-version "$launcher" \
+            --index "$base/index.toml" --url "$base/install.sh"
+
+          cp out/downloads/mesa-*.pkg.tar.zst out/publication/
+          cp out/release/rootfs.json out/release/build-receipt.json out/publication/
+          (cd out/publication && sha256sum ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
+      - name: Publish GitHub Release
+        run: |
+          cat > notes.md <<EOF
+          iPad mini 2 (J85 / J86 / J87 — Apple A7 / PowerVR G6430) GPU-accelerated Omarchy A build.
+
+          - **Kernel (`apple-4k`):** OrchardLinux/linux \`9eebaa99\` (includes \`linux#30\` A7 compute hang fix) + \`linux#38\` OPP-table reader + enabled \`s5l8960x-mini2.dtsi\` GPU node with measured J85 OPP rows.
+          - **Mesa (`aarch64`):** OrchardLinux/mesa \`45d17e96\` (\`a7/desktop\` PR #25 — PowerVR G6430 + Zink).
+          - **Orchard hardware layer:** \`$HARDWARE_TAG\`
+
+          ### Install
+          \`\`\`sh
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sh
+          \`\`\`
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes --cleanup-tag
+          fi
+          gh release create "$TAG" out/publication/* \
+            --target "$GITHUB_SHA" \
+            --latest \
+            --title "Omarchy A iPad mini 2 ($TAG)" \
+            --notes-file notes.md
